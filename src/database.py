@@ -416,3 +416,234 @@ def log_driver_exception_and_escalate(
         }
     finally:
         conn.close()
+
+
+# =====================================================================
+# REAL-WORLD PORTAL AUTHENTICATION & OPERATIONS FUNCTIONS
+# =====================================================================
+
+OPS_ACCOUNTS = {
+    "ops.jaipur": {"password": "setuhaul2026", "name": "Ravi Sharma (Jaipur Shift Lead)", "facility_id": "FAC-JAI-01", "role": "WAREHOUSE_PLANNER"},
+    "ops.gurugram": {"password": "setuhaul2026", "name": "Ananya Verma (Gurugram Ops Lead)", "facility_id": "FAC-GGN-01", "role": "WAREHOUSE_PLANNER"},
+    "admin": {"password": "setuhaul2026", "name": "Head of Operations (All Facilities)", "facility_id": "FAC-JAI-01", "role": "HEAD_OF_OPS"},
+}
+
+
+def authenticate_driver(identifier: str, pin: str) -> Dict[str, Any]:
+    """Authenticates a driver using Driver ID or Phone + PIN (last 4 digits of phone or '1234')."""
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT d.driver_id, d.driver_name, d.phone, d.licence_number, d.home_base_city, c.carrier_name
+            FROM drivers d
+            JOIN carriers c ON d.carrier_id = c.carrier_id
+            WHERE UPPER(d.driver_id) = UPPER(?) OR d.phone = ?;
+        """, (identifier.strip(), identifier.strip()))
+        driver = cur.fetchone()
+        if not driver:
+            return {"status": "ERROR", "message": "Invalid Driver ID or Phone number."}
+
+        phone_last4 = driver["phone"][-4:] if driver["phone"] else "1234"
+        if pin.strip() not in ("1234", phone_last4):
+            return {"status": "ERROR", "message": "Invalid PIN. (Hint: use 1234 or last 4 digits of phone)"}
+
+        return {"status": "OK", "role": "DRIVER", "user": dict(driver)}
+    finally:
+        conn.close()
+
+
+def authenticate_operator(username: str, password: str) -> Dict[str, Any]:
+    """Authenticates a Warehouse Planner or Operations Lead."""
+    acct = OPS_ACCOUNTS.get(username.strip().lower())
+    if not acct or acct["password"] != password.strip():
+        return {"status": "ERROR", "message": "Invalid Operator credentials."}
+    return {
+        "status": "OK",
+        "role": "OPERATOR",
+        "user": {
+            "username": username.strip().lower(),
+            "name": acct["name"],
+            "facility_id": acct["facility_id"],
+            "ops_role": acct["role"],
+        }
+    }
+
+
+def get_driver_portal_data(driver_id: str) -> Dict[str, Any]:
+    """Fetches a logged-in driver's assigned shipments and current dock appointments."""
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT s.shipment_id, s.order_reference, s.origin_city, s.destination_facility_id,
+                   f.facility_name, s.product_category, s.load_weight_kg, s.required_dock_type,
+                   s.priority_code, s.expected_unload_min, s.current_status,
+                   COALESCE(v.effective_eta_ts, s.original_eta_ts) as effective_eta,
+                   a.appointment_id, a.appointment_status, sl.slot_id, sl.slot_start_ts, sl.slot_end_ts,
+                   d.dock_code
+            FROM shipments s
+            JOIN facilities f ON s.destination_facility_id = f.facility_id
+            LEFT JOIN v_latest_eta v ON s.shipment_id = v.shipment_id
+            LEFT JOIN appointments a ON s.shipment_id = a.shipment_id AND a.is_current = 1
+            LEFT JOIN appointment_slots sl ON a.slot_id = sl.slot_id
+            LEFT JOIN docks d ON sl.dock_id = d.dock_id
+            WHERE s.driver_id = ?
+            ORDER BY s.original_eta_ts;
+        """, (driver_id,))
+        shipments = [dict(r) for r in cur.fetchall()]
+        return {"shipments": shipments}
+    finally:
+        conn.close()
+
+
+def cancel_shipment_appointment(shipment_id: str, reason: str = "DRIVER_CANCELLED") -> Dict[str, Any]:
+    """Cancels the active appointment for a shipment and frees the dock slot."""
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE;")
+        cur = conn.cursor()
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        cur.execute("""
+            UPDATE appointments
+            SET is_current = 0, appointment_status = 'CANCELLED',
+                cancellation_reason = ?, cancelled_at = ?, updated_at = ?
+            WHERE shipment_id = ? AND is_current = 1 AND appointment_status IN ('PENDING_CONFIRMATION', 'CONFIRMED');
+        """, (reason, now_iso, now_iso, shipment_id))
+        updated = cur.rowcount
+        conn.commit()
+        if updated > 0:
+            return {"status": "CANCELLED", "message": f"Appointment for {shipment_id} cancelled and slot released."}
+        return {"status": "NO_ACTIVE_APPT", "message": f"No active cancellable appointment found for {shipment_id}."}
+    finally:
+        conn.close()
+
+
+def get_operations_portal_data(facility_id: str = "FAC-JAI-01") -> Dict[str, Any]:
+    """Fetches complete live facility state for the Warehouse Planner Portal."""
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM facilities WHERE facility_id = ?;", (facility_id,))
+        facility = dict(cur.fetchone() or {})
+
+        cur.execute("""
+            SELECT d.dock_id, d.dock_code, d.dock_type, d.dock_status
+            FROM docks d WHERE d.facility_id = ? ORDER BY d.dock_code;
+        """, (facility_id,))
+        docks = [dict(r) for r in cur.fetchall()]
+
+        cur.execute("""
+            SELECT s.slot_id, d.dock_code, d.dock_type, s.slot_start_ts, s.slot_end_ts,
+                   a.appointment_id, a.shipment_id, a.appointment_status, a.booking_source
+            FROM appointment_slots s
+            JOIN docks d ON s.dock_id = d.dock_id
+            LEFT JOIN appointments a ON s.slot_id = a.slot_id
+                AND a.is_current = 1
+                AND a.appointment_status IN ('CONFIRMED', 'PENDING_CONFIRMATION', 'IN_PROGRESS')
+            WHERE s.facility_id = ?
+              AND s.slot_start_ts >= '2026-08-04T08:00:00+05:30'
+              AND s.slot_start_ts <= '2026-08-04T21:00:00+05:30'
+            ORDER BY s.slot_start_ts, d.dock_code;
+        """, (facility_id,))
+        slots = [dict(r) for r in cur.fetchall()]
+
+        cur.execute("""
+            SELECT e.exception_id, e.shipment_id, s.order_reference, dr.driver_name, dr.phone,
+                   s.required_dock_type, s.priority_code, e.declared_eta_ts, e.severity_code,
+                   e.exception_status, e.description, e.reported_at
+            FROM driver_exceptions e
+            LEFT JOIN shipments s ON e.shipment_id = s.shipment_id
+            LEFT JOIN drivers dr ON e.driver_id = dr.driver_id
+            WHERE (s.destination_facility_id = ? OR s.destination_facility_id IS NULL)
+              AND e.exception_status IN ('ESCALATED', 'OPEN', 'NEEDS_INFORMATION')
+            ORDER BY CASE s.priority_code WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 ELSE 3 END, e.reported_at DESC;
+        """, (facility_id,))
+        escalations = [dict(r) for r in cur.fetchall()]
+
+        cur.execute("""
+            SELECT ev.dock_event_id, ev.dock_id, d.dock_code, ev.event_type, ev.event_start_ts, ev.event_end_ts, ev.reason
+            FROM dock_status_events ev
+            JOIN docks d ON ev.dock_id = d.dock_id
+            WHERE d.facility_id = ?
+            ORDER BY ev.event_start_ts;
+        """, (facility_id,))
+        outages = [dict(r) for r in cur.fetchall()]
+
+        return {
+            "facility": facility,
+            "docks": docks,
+            "slots": slots,
+            "escalations": escalations,
+            "outages": outages,
+        }
+    finally:
+        conn.close()
+
+
+def resolve_escalation_override(
+    exception_id: str,
+    action: str,
+    slot_id: Optional[str] = None,
+    operator_notes: str = "Approved by Shift Lead"
+) -> Dict[str, Any]:
+    """Allows a logged-in Warehouse Planner to manually resolve an escalated exception."""
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE;")
+        cur = conn.cursor()
+        cur.execute("SELECT shipment_id, thread_id FROM driver_exceptions WHERE exception_id = ?;", (exception_id,))
+        exc = cur.fetchone()
+        if not exc:
+            conn.rollback()
+            return {"status": "ERROR", "message": f"Exception {exception_id} not found."}
+
+        shipment_id = exc["shipment_id"]
+        thread_id = exc["thread_id"]
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+        if action == "ASSIGN_SLOT" and slot_id and shipment_id:
+            conn.rollback()
+            book_res = atomic_book_slot(shipment_id, slot_id, booking_source="MANUAL_OVERRIDE")
+            if book_res["status"] != "BOOKING_CONFIRMED":
+                return book_res
+            conn = get_connection()
+            cur = conn.cursor()
+            cur.execute("""
+                UPDATE driver_exceptions
+                SET exception_status = 'RESOLVED', description = description || ' | RESOLVED: ' || ?
+                WHERE exception_id = ?;
+            """, (operator_notes, exception_id))
+            cur.execute("UPDATE chat_threads SET thread_status = 'RESOLVED' WHERE thread_id = ?;", (thread_id,))
+            conn.commit()
+            return {"status": "RESOLVED", "message": f"Exception {exception_id} resolved via manual slot {slot_id}.", "booking": book_res}
+
+        # Stage in yard or close
+        cur.execute("""
+            UPDATE driver_exceptions
+            SET exception_status = 'RESOLVED', description = description || ' | OPS ACTION: ' || ?
+            WHERE exception_id = ?;
+        """, (operator_notes, exception_id))
+        cur.execute("UPDATE chat_threads SET thread_status = 'RESOLVED' WHERE thread_id = ?;", (thread_id,))
+        conn.commit()
+        return {"status": "RESOLVED", "message": f"Exception {exception_id} marked RESOLVED ({operator_notes})."}
+    finally:
+        conn.close()
+
+
+def report_dock_outage(dock_id: str, event_type: str, start_ts: str, end_ts: str, reason: str) -> Dict[str, Any]:
+    """Logs a real-time dock breakdown or maintenance window, blocking future bookings."""
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        ev_id = f"DEVT-{datetime.datetime.now().strftime('%m%d%H%M%S%f')}"
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        cur.execute("""
+            INSERT INTO dock_status_events (dock_event_id, dock_id, event_type, event_start_ts, event_end_ts, reason, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?);
+        """, (ev_id, dock_id, event_type, start_ts, end_ts, reason, now_iso))
+        conn.commit()
+        return {"status": "OK", "dock_event_id": ev_id, "message": f"Outage {ev_id} logged on {dock_id}."}
+    finally:
+        conn.close()
+

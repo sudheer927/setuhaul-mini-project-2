@@ -12,7 +12,9 @@ from .database import (
     hold_candidate_slot,
     atomic_book_slot,
     log_driver_exception_and_escalate,
-    clean_expired_holds
+    clean_expired_holds,
+    cancel_shipment_appointment,
+    get_driver_portal_data,
 )
 
 class DriverSession:
@@ -133,6 +135,26 @@ class SetuHaulDriverAgent:
             session.log("AGENT", reply)
             return reply
 
+        # Step 3b: Handle explicit cancellation or status check
+        msg_lower = message_text.lower()
+        if "cancel" in msg_lower and ("slot" in msg_lower or "appointment" in msg_lower or "booking" in msg_lower):
+            c_res = cancel_shipment_appointment(session.shipment_id, reason="DRIVER_CHAT_CANCEL")
+            session.state = "INIT"
+            reply = f"{c_res['message']} Let me know if you need to rebook a new slot."
+            session.log("AGENT", reply)
+            return reply
+
+        if any(k in msg_lower for k in ("my status", "current slot", "my appointment", "check slot")) and not self.parse_time_or_delay(message_text):
+            pdata = get_driver_portal_data(session.driver_id)
+            for s in pdata["shipments"]:
+                if s["shipment_id"] == session.shipment_id:
+                    if s.get("appointment_id"):
+                        reply = f"Your current appointment for {s['order_reference']} is {s['appointment_status']} at Dock {s['dock_code']} ({s['slot_start_ts'][11:16]} - {s['slot_end_ts'][11:16]})."
+                    else:
+                        reply = f"Order {s['order_reference']} currently has no active dock appointment. Share your ETA to find available slots."
+                    session.log("AGENT", reply)
+                    return reply
+
         # Step 4: Parse time / ETA
         extracted_eta = self.parse_time_or_delay(message_text)
         if extracted_eta:
@@ -141,7 +163,6 @@ class SetuHaulDriverAgent:
         # Step 5: Check if driver is confirming an offered slot
         if session.state == "OFFERING_SLOTS" and session.offered_slots:
             choice = None
-            msg_lower = message_text.lower()
             if "1" in msg_lower or "first" in msg_lower or "option 1" in msg_lower or "yes" in msg_lower:
                 choice = session.offered_slots[0]
             elif "2" in msg_lower or "second" in msg_lower or "option 2" in msg_lower:
@@ -150,6 +171,14 @@ class SetuHaulDriverAgent:
             elif "3" in msg_lower or "third" in msg_lower or "option 3" in msg_lower:
                 if len(session.offered_slots) > 2:
                     choice = session.offered_slots[2]
+            elif "4" in msg_lower or "fourth" in msg_lower or "option 4" in msg_lower:
+                if len(session.offered_slots) > 3:
+                    choice = session.offered_slots[3]
+            else:
+                for opt in session.offered_slots:
+                    if opt["dock_code"].lower() in msg_lower:
+                        choice = opt
+                        break
 
             if choice:
                 slot_id = choice["slot_id"]

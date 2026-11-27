@@ -1,17 +1,20 @@
 """
-SetuHaul Logistics — Interactive Web Demo & Operations Dashboard
-Deployable to any cloud platform (Render, Railway, Fly.io) or runnable locally.
-Run locally: uvicorn app:app --host 0.0.0.0 --port 8000
+SetuHaul Logistics — Production-Grade Driver & Warehouse Operations Platform
+Features:
+  1. Role-Based Authentication (Driver Login & Warehouse Planner Login)
+  2. Real Driver Portal: Live assigned shipments, appointment management, AI Dispatch Chat
+  3. Real Operations Portal: Escalation resolution, manual override, live dock outage logging
+  4. Concurrency Integrity Lab: 10-thread simultaneous race-condition stress test
+  5. Integrated Presentation Slides at /slides
 """
 import sys
 import os
-import json
 import sqlite3
 import threading
 import time
 from pathlib import Path
 from typing import Optional
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
@@ -19,18 +22,78 @@ BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 
 from src.agent import SetuHaulDriverAgent
-from src.database import get_connection, atomic_book_slot, DB_PATH
+from src.database import (
+    get_connection,
+    atomic_book_slot,
+    authenticate_driver,
+    authenticate_operator,
+    get_driver_portal_data,
+    cancel_shipment_appointment,
+    get_operations_portal_data,
+    resolve_escalation_override,
+    report_dock_outage,
+    DB_PATH,
+)
 
 SEED_SQL_PATH = BASE_DIR / "data" / "setuhaul_schema_and_seed.sql"
 
-app = FastAPI(title="SetuHaul Logistics — Driver Exception & Dock Capacity Service")
+app = FastAPI(title="SetuHaul Logistics — Operations & Driver Platform")
 agent = SetuHaulDriverAgent()
+
+
+class DriverLoginReq(BaseModel):
+    identifier: str
+    pin: str
+
+
+class OpsLoginReq(BaseModel):
+    username: str
+    password: str
 
 
 class ChatRequest(BaseModel):
     thread_id: str
     driver_id: str
     message: str
+
+
+class CancelReq(BaseModel):
+    shipment_id: str
+
+
+class ResolveEscReq(BaseModel):
+    exception_id: str
+    action: str
+    slot_id: Optional[str] = None
+    operator_notes: str = "Approved by Shift Lead"
+
+
+class OutageReq(BaseModel):
+    dock_id: str
+    event_type: str
+    start_ts: str
+    end_ts: str
+    reason: str
+
+
+@app.post("/api/auth/driver")
+def login_driver(req: DriverLoginReq):
+    return authenticate_driver(req.identifier, req.pin)
+
+
+@app.post("/api/auth/operator")
+def login_operator(req: OpsLoginReq):
+    return authenticate_operator(req.username, req.password)
+
+
+@app.get("/api/driver/{driver_id}")
+def driver_portal(driver_id: str):
+    return get_driver_portal_data(driver_id)
+
+
+@app.post("/api/driver/cancel")
+def driver_cancel(req: CancelReq):
+    return cancel_shipment_appointment(req.shipment_id, reason="DRIVER_PORTAL_CANCEL")
 
 
 @app.post("/api/chat")
@@ -44,6 +107,21 @@ def chat_endpoint(req: ChatRequest):
         "driver_name": session.driver_name,
         "offered_slots": session.offered_slots,
     }
+
+
+@app.get("/api/ops/{facility_id}")
+def ops_portal(facility_id: str):
+    return get_operations_portal_data(facility_id)
+
+
+@app.post("/api/ops/resolve-escalation")
+def ops_resolve_escalation(req: ResolveEscReq):
+    return resolve_escalation_override(req.exception_id, req.action, req.slot_id, req.operator_notes)
+
+
+@app.post("/api/ops/report-outage")
+def ops_report_outage(req: OutageReq):
+    return report_dock_outage(req.dock_id, req.event_type, req.start_ts, req.end_ts, req.reason)
 
 
 @app.post("/api/reset")
@@ -60,50 +138,6 @@ def reset_database():
         conn.close()
         return {"status": "ok", "message": "Database restored to clean 4 August 2026 snapshot."}
     return {"status": "error", "message": "Seed SQL file not found."}
-
-
-@app.get("/api/dashboard")
-def get_dashboard():
-    conn = get_connection()
-    try:
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT d.dock_code, d.dock_type, s.slot_id, s.slot_start_ts, s.slot_end_ts,
-                   a.appointment_id, a.shipment_id, a.appointment_status
-            FROM appointment_slots s
-            JOIN docks d ON s.dock_id = d.dock_id
-            LEFT JOIN appointments a ON s.slot_id = a.slot_id 
-                AND a.is_current = 1 
-                AND a.appointment_status IN ('CONFIRMED', 'PENDING_CONFIRMATION', 'IN_PROGRESS')
-            WHERE s.facility_id = 'FAC-JAI-01'
-              AND s.slot_start_ts >= '2026-08-04T08:00:00+05:30'
-              AND s.slot_start_ts <= '2026-08-04T21:00:00+05:30'
-            ORDER BY d.dock_code, s.slot_start_ts
-            LIMIT 45;
-        """)
-        slots = [dict(r) for r in cur.fetchall()]
-
-        cur.execute("""
-            SELECT e.dock_event_id, d.dock_code, e.event_type, e.event_start_ts, e.event_end_ts, e.reason
-            FROM dock_status_events e
-            JOIN docks d ON e.dock_id = d.dock_id
-            ORDER BY e.event_start_ts;
-        """)
-        outages = [dict(r) for r in cur.fetchall()]
-
-        cur.execute("""
-            SELECT d.driver_id, d.driver_name, s.shipment_id, s.order_reference, 
-                   s.required_dock_type, s.priority_code, s.current_status
-            FROM drivers d
-            JOIN shipments s ON d.driver_id = s.driver_id
-            WHERE s.shipment_id NOT LIKE 'SHP-TEST%'
-            ORDER BY d.driver_id;
-        """)
-        drivers = [dict(r) for r in cur.fetchall()]
-
-        return {"slots": slots, "outages": outages, "drivers": drivers}
-    finally:
-        conn.close()
 
 
 @app.post("/api/concurrency-test")
@@ -205,112 +239,203 @@ def index():
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>SetuHaul Logistics — Autonomous Dock & Driver Agent</title>
+<title>SetuHaul Logistics — Driver &amp; Operations Portal</title>
 <style>
-  :root { --bg: #0f172a; --card: #1e293b; --border: #334155; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --green: #22c55e; --red: #ef4444; --amber: #f59e0b; }
-  * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
-  body { margin: 0; background: var(--bg); color: var(--text); }
-  header { padding: 16px 28px; background: #020617; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
-  header h1 { margin: 0; font-size: 20px; }
-  header span.sub { color: var(--muted); font-size: 13px; display: block; }
-  .btn { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer; font-weight: 600; font-size: 13px; }
-  .btn:hover { border-color: var(--accent); }
-  .btn-primary { background: #0284c7; border-color: #0284c7; }
-  .btn-danger { background: #991b1b; border-color: #dc2626; }
-  .tabs { display: flex; gap: 8px; padding: 14px 28px 0; border-bottom: 1px solid var(--border); background: #0b1120; }
-  .tab { padding: 10px 16px; cursor: pointer; border-bottom: 2px solid transparent; color: var(--muted); font-weight: 600; font-size: 14px; }
-  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
-  .container { max-width: 1200px; margin: 22px auto; padding: 0 20px; }
-  .panel { display: none; }
-  .panel.active { display: block; }
-  .grid-2 { display: grid; grid-template-columns: 340px 1fr; gap: 20px; }
-  @media (max-width: 850px) { .grid-2 { grid-template-columns: 1fr; } }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
-  .card h3 { margin-top: 0; font-size: 16px; color: var(--accent); }
-  .preset { display: block; width: 100%; text-align: left; margin-bottom: 8px; padding: 10px; background: #0f172a; border: 1px solid var(--border); border-radius: 6px; color: var(--text); cursor: pointer; font-size: 13px; }
-  .preset:hover { border-color: var(--accent); }
-  .preset small { display: block; color: var(--muted); margin-top: 2px; }
-  .chat-box { height: 400px; overflow-y: auto; background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
-  .msg { max-width: 82%; padding: 10px 14px; border-radius: 10px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; }
-  .msg.driver { align-self: flex-end; background: #0369a1; }
-  .msg.agent { align-self: flex-start; background: #334155; }
-  .chat-input { display: flex; gap: 8px; margin-top: 12px; }
-  .chat-input input { flex: 1; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border); background: #0f172a; color: var(--text); font-size: 14px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; }
-  th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
-  th { color: var(--muted); font-weight: 600; }
-  .badge { padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; }
-  .badge-green { background: rgba(34,197,94,0.18); color: var(--green); }
-  .badge-red { background: rgba(239,68,68,0.18); color: var(--red); }
-  .badge-amber { background: rgba(245,158,11,0.18); color: var(--amber); }
+  :root { --bg:#0b1120; --surface:#111827; --card:#1e293b; --border:#334155; --text:#f8fafc; --muted:#94a3b8; --accent:#38bdf8; --green:#22c55e; --red:#ef4444; --amber:#f59e0b; }
+  * { box-sizing:border-box; font-family:'Segoe UI',system-ui,sans-serif; }
+  body { margin:0; background:var(--bg); color:var(--text); }
+  header { padding:14px 28px; background:#020617; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
+  header h1 { margin:0; font-size:18px; display:flex; align-items:center; gap:10px; }
+  .pill { font-size:11px; padding:3px 9px; border-radius:99px; background:rgba(56,189,248,0.15); color:var(--accent); font-weight:700; }
+  .btn { padding:8px 14px; border-radius:6px; border:1px solid var(--border); background:var(--card); color:var(--text); cursor:pointer; font-weight:600; font-size:13px; text-decoration:none; display:inline-block; }
+  .btn:hover { border-color:var(--accent); }
+  .btn-primary { background:#0284c7; border-color:#0284c7; }
+  .btn-danger { background:#991b1b; border-color:#dc2626; }
+  .btn-sm { padding:5px 10px; font-size:12px; }
+  .container { max-width:1240px; margin:24px auto; padding:0 20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:20px; }
+  .card h3 { margin:0 0 12px; font-size:16px; color:var(--accent); }
+  input, select { width:100%; padding:10px 12px; border-radius:6px; border:1px solid var(--border); background:#0f172a; color:var(--text); font-size:14px; margin-bottom:12px; }
+  label { display:block; font-size:12px; color:var(--muted); margin-bottom:4px; font-weight:600; }
+  .login-wrap { max-width:920px; margin:32px auto; display:grid; grid-template-columns:1fr 1fr; gap:24px; }
+  @media (max-width:800px) { .login-wrap { grid-template-columns:1fr; } }
+  .grid-driver { display:grid; grid-template-columns:420px 1fr; gap:20px; }
+  @media (max-width:900px) { .grid-driver { grid-template-columns:1fr; } }
+  .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-bottom:20px; }
+  @media (max-width:800px) { .kpi-row { grid-template-columns:repeat(2,1fr); } }
+  .kpi { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; }
+  .kpi .val { font-size:28px; font-weight:800; color:var(--accent); }
+  .kpi .lbl { font-size:12px; color:var(--muted); margin-top:4px; }
+  .tabs { display:flex; gap:8px; border-bottom:1px solid var(--border); margin-bottom:18px; }
+  .tab { padding:10px 16px; cursor:pointer; border-bottom:2px solid transparent; color:var(--muted); font-weight:600; font-size:14px; }
+  .tab.active { color:var(--accent); border-bottom-color:var(--accent); }
+  .chat-box { height:410px; overflow-y:auto; background:#0f172a; border:1px solid var(--border); border-radius:8px; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:84%; padding:10px 14px; border-radius:10px; font-size:14px; line-height:1.45; white-space:pre-wrap; }
+  .msg.driver { align-self:flex-end; background:#0369a1; }
+  .msg.agent { align-self:flex-start; background:#334155; }
+  .chat-input { display:flex; gap:8px; margin-top:12px; }
+  .chat-input input { margin-bottom:0; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { padding:10px; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  .badge { padding:3px 8px; border-radius:99px; font-size:11px; font-weight:700; display:inline-block; }
+  .badge-green { background:rgba(34,197,94,0.18); color:var(--green); }
+  .badge-red { background:rgba(239,68,68,0.18); color:var(--red); }
+  .badge-amber { background:rgba(245,158,11,0.18); color:var(--amber); }
+  .ship-item { background:#0f172a; border:1px solid var(--border); border-radius:8px; padding:12px; margin-bottom:10px; }
+  .quick-creds { font-size:12px; color:var(--muted); background:#0f172a; padding:10px 12px; border-radius:6px; border:1px dashed var(--border); margin-top:12px; }
+  .quick-creds a { color:var(--accent); cursor:pointer; text-decoration:underline; margin-right:8px; }
+  .hidden { display:none !important; }
 </style>
 </head>
 <body>
+
 <header>
-  <div>
-    <h1>SetuHaul Logistics — Autonomous Dock Exception Service</h1>
-    <span class="sub">AI at the Conversational Edges &bull; Deterministic SQL Capacity &amp; Concurrency at the Core</span>
-  </div>
+  <h1>SetuHaul Logistics <span class="pill">PRODUCTION PORTAL</span></h1>
   <div style="display:flex; gap:10px; align-items:center;">
-    <a href="/slides" target="_blank" class="btn" style="text-decoration:none;">View Slides</a>
-    <button class="btn btn-danger" onclick="resetDB()">Reset Demo DB</button>
+    <span id="user-badge" class="hidden" style="font-size:13px; color:var(--muted);"></span>
+    <a href="/slides" target="_blank" class="btn">Presentation Slides</a>
+    <button class="btn btn-danger btn-sm" onclick="resetDB()">Reset Demo Snapshot</button>
+    <button id="logout-btn" class="btn btn-sm hidden" onclick="logout()">Logout</button>
   </div>
 </header>
 
-<div class="tabs">
-  <div class="tab active" onclick="switchTab('chat', this)">1. Live Driver Chat</div>
-  <div class="tab" onclick="switchTab('concurrency', this)">2. 10-Driver Concurrency Proof</div>
-  <div class="tab" onclick="switchTab('board', this)">3. Jaipur Dock Board</div>
-</div>
-
 <div class="container">
-  <!-- TAB 1: CHAT -->
-  <div id="tab-chat" class="panel active">
-    <div class="grid-2">
+
+  <!-- ==================== VIEW 1: LOGIN SCREEN ==================== -->
+  <div id="view-login">
+    <div style="text-align:center; margin-bottom:24px;">
+      <h2 style="margin:0 0 6px;">Sign In to SetuHaul Freight Operations</h2>
+      <p style="margin:0; color:var(--muted); font-size:14px;">Select your operational role to access live dock scheduling, exception handling, and dispatch chat.</p>
+    </div>
+    <div class="login-wrap">
+      <!-- Driver Login -->
       <div class="card">
-        <h3>Demo Scenarios (1-Click)</h3>
-        <button class="preset" onclick="startPreset('DRV013', 'Hi, I am stuck in heavy traffic after Shahpura. Reaching late today.')">
-          <strong>1. Vague Delay (Clarification)</strong>
-          <small>DRV013 (Kailash) &bull; Tests multi-turn ETA ask</small>
-        </button>
-        <button class="preset" onclick="startPreset('DRV004', 'I am running late by 45 minutes.')">
-          <strong>2. Ambiguous Driver (2 Loads)</strong>
-          <small>DRV004 (Sandeep) &bull; Prevents wrong-order booking</small>
-        </button>
-        <button class="preset" onclick="startPreset('DRV015', 'Reefer truck delayed. Reaching at 18:30 today.')">
-          <strong>3. Reefer vs Maintenance (Escalation)</strong>
-          <small>DRV015 (Salim) &bull; Zero feasible slots -> Escalates</small>
-        </button>
-        <button class="preset" onclick="startPreset('DRV008', 'Hello, is my 4 PM slot still confirmed for ORD-260804-019?')">
-          <strong>4. Cancelled Shipment Guard</strong>
-          <small>DRV008 (Ashok) &bull; Blocks gate crash on cancelled load</small>
-        </button>
-        <div style="margin-top:14px; font-size:12px; color:var(--muted);">
-          Active Driver ID: <strong id="active-driver" style="color:var(--text);">DRV013</strong><br/>
-          Thread ID: <strong id="active-thread" style="color:var(--text);">WEB-THR-1</strong><br/>
-          Agent State: <strong id="agent-state" style="color:var(--accent);">INIT</strong>
+        <h3>Driver Portal Login</h3>
+        <label>Driver ID or Registered Phone</label>
+        <input id="drv-id" placeholder="e.g. DRV013 or +91-9829000013" value="DRV013" />
+        <label>Driver PIN</label>
+        <input id="drv-pin" type="password" placeholder="Default: 1234" value="1234" />
+        <button class="btn btn-primary" style="width:100%;" onclick="loginDriver()">Sign In as Driver</button>
+        <div id="drv-err" style="color:var(--red); font-size:12px; margin-top:8px;"></div>
+        <div class="quick-creds">
+          <strong>Demo Drivers (PIN: 1234):</strong><br/>
+          <a onclick="fillDriver('DRV013')">DRV013 (Kailash - Delay)</a>
+          <a onclick="fillDriver('DRV004')">DRV004 (Sandeep - 2 Loads)</a>
+          <a onclick="fillDriver('DRV015')">DRV015 (Salim - Reefer)</a>
+          <a onclick="fillDriver('DRV008')">DRV008 (Ashok - Cancelled)</a>
         </div>
       </div>
+
+      <!-- Operations Login -->
       <div class="card">
-        <h3>Driver WhatsApp / SMS Simulator</h3>
-        <div id="chat-box" class="chat-box">
-          <div class="msg agent">Select a scenario on the left or type a driver message below to test the SetuHaul Exception Agent.</div>
-        </div>
-        <div class="chat-input">
-          <input id="msg-input" type="text" placeholder="Type driver reply (e.g., 'Reaching around 11:20 AM' or 'Book Option 1')..." onkeydown="if(event.key==='Enter') sendMessage()" />
-          <button class="btn btn-primary" onclick="sendMessage()">Send</button>
+        <h3>Warehouse Planner / Ops Login</h3>
+        <label>Operator Username</label>
+        <input id="ops-user" placeholder="e.g. ops.jaipur" value="ops.jaipur" />
+        <label>Password</label>
+        <input id="ops-pass" type="password" placeholder="Password" value="setuhaul2026" />
+        <button class="btn btn-primary" style="width:100%;" onclick="loginOps()">Sign In as Warehouse Planner</button>
+        <div id="ops-err" style="color:var(--red); font-size:12px; margin-top:8px;"></div>
+        <div class="quick-creds">
+          <strong>Demo Operators (Pass: setuhaul2026):</strong><br/>
+          <a onclick="fillOps('ops.jaipur')">ops.jaipur (Jaipur DC)</a>
+          <a onclick="fillOps('ops.gurugram')">ops.gurugram (Gurugram)</a>
+          <a onclick="fillOps('admin')">admin (Head of Ops)</a>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- TAB 2: CONCURRENCY -->
-  <div id="tab-concurrency" class="panel">
-    <div class="card">
+  <!-- ==================== VIEW 2: DRIVER PORTAL ==================== -->
+  <div id="view-driver" class="hidden">
+    <div class="grid-driver">
+      <div class="card">
+        <h3>My Assigned Shipments &amp; Docks</h3>
+        <div id="driver-profile" style="font-size:13px; color:var(--muted); margin-bottom:14px;"></div>
+        <div id="driver-shipments"></div>
+      </div>
+      <div class="card">
+        <h3>SetuHaul AI Dispatch Assistant</h3>
+        <div id="chat-box" class="chat-box">
+          <div class="msg agent">Welcome to SetuHaul Dispatch Support. Report a delay, ask about your current slot, or request a reschedule below.</div>
+        </div>
+        <div class="chat-input">
+          <input id="msg-input" type="text" placeholder="Type message (e.g., 'Stuck in traffic, reaching 11:20 AM' or 'What is my current slot?')..." onkeydown="if(event.key==='Enter') sendChat()" />
+          <button class="btn btn-primary" onclick="sendChat()">Send</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== VIEW 3: OPERATIONS PORTAL ==================== -->
+  <div id="view-ops" class="hidden">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
+      <div>
+        <h2 style="margin:0;" id="ops-facility-title">Warehouse Operations Control</h2>
+      </div>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <select id="ops-fac-select" style="width:auto; margin:0;" onchange="loadOpsData()">
+          <option value="FAC-JAI-01">FAC-JAI-01 (Jaipur Distribution Centre)</option>
+          <option value="FAC-GGN-01">FAC-GGN-01 (Gurugram Cross-Dock)</option>
+        </select>
+        <button class="btn btn-sm" onclick="loadOpsData()">Refresh Live Data</button>
+      </div>
+    </div>
+
+    <div class="kpi-row">
+      <div class="kpi"><div class="val" id="kpi-open">-</div><div class="lbl">Open Dock Slots Today</div></div>
+      <div class="kpi"><div class="val" id="kpi-booked">-</div><div class="lbl">Active Confirmed Bookings</div></div>
+      <div class="kpi"><div class="val" style="color:var(--amber);" id="kpi-esc">-</div><div class="lbl">Pending Escalations</div></div>
+      <div class="kpi"><div class="val" style="color:var(--red);" id="kpi-out">-</div><div class="lbl">Dock Outages / Maintenance</div></div>
+    </div>
+
+    <div class="tabs">
+      <div class="tab active" onclick="switchOpsTab('esc', this)">1. Escalation Queue (Human Takeover)</div>
+      <div class="tab" onclick="switchOpsTab('docks', this)">2. Live Dock Schedule &amp; Outages</div>
+      <div class="tab" onclick="switchOpsTab('conc', this)">3. Concurrency Integrity Lab</div>
+    </div>
+
+    <!-- OPS TAB 1: ESCALATIONS -->
+    <div id="ops-tab-esc" class="card">
+      <h3>Driver Exceptions Requiring Coordinator Action</h3>
+      <div id="ops-esc-list"></div>
+    </div>
+
+    <!-- OPS TAB 2: DOCKS & OUTAGES -->
+    <div id="ops-tab-docks" class="hidden">
+      <div class="grid-driver">
+        <div class="card">
+          <h3>Report Real-Time Dock Breakdown / Maintenance</h3>
+          <label>Dock</label>
+          <select id="out-dock"></select>
+          <label>Event Type</label>
+          <select id="out-type">
+            <option value="BREAKDOWN">BREAKDOWN (Equipment Failure)</option>
+            <option value="MAINTENANCE">MAINTENANCE (Planned Window)</option>
+            <option value="CAPACITY_REDUCTION">CAPACITY_REDUCTION</option>
+          </select>
+          <label>Start Time (ISO)</label>
+          <input id="out-start" value="2026-08-04T15:00:00+05:30" />
+          <label>End Time (ISO)</label>
+          <input id="out-end" value="2026-08-04T17:00:00+05:30" />
+          <label>Reason</label>
+          <input id="out-reason" value="Emergency hydraulic leveller inspection" />
+          <button class="btn btn-danger" style="width:100%;" onclick="submitOutage()">Log Outage &amp; Block Slots</button>
+        </div>
+        <div class="card">
+          <h3>Active Outages &amp; Slot Board</h3>
+          <div id="ops-outages-list" style="margin-bottom:16px;"></div>
+          <div id="ops-slots-list" style="max-height:360px; overflow-y:auto;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- OPS TAB 3: CONCURRENCY LAB -->
+    <div id="ops-tab-conc" class="card hidden">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
         <div>
-          <h3 style="margin-bottom:4px;">10-Driver Simultaneous Race-Condition Test</h3>
-          <span style="color:var(--muted); font-size:13px;">Fires 10 parallel threads at the exact same millisecond using a thread barrier against one open dock slot.</span>
+          <h3 style="margin-bottom:4px;">10-Driver Simultaneous Race-Condition Proof</h3>
+          <span style="color:var(--muted); font-size:13px;">Fires 10 parallel threads at a single slot simultaneously to prove zero double-bookings.</span>
         </div>
         <button class="btn btn-primary" onclick="runConcurrency()">Launch 10 Simultaneous Drivers</button>
       </div>
@@ -319,106 +444,218 @@ def index():
     </div>
   </div>
 
-  <!-- TAB 3: DOCK BOARD -->
-  <div id="tab-board" class="panel">
-    <div class="card">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <h3>Jaipur Distribution Centre — Outages &amp; Slot Schedule</h3>
-        <button class="btn" onclick="loadBoard()">Refresh</button>
-      </div>
-      <div id="outages-box" style="margin-bottom:16px;"></div>
-      <div id="slots-box"></div>
-    </div>
-  </div>
 </div>
 
 <script>
-let currentDriver = 'DRV013';
-let currentThread = 'WEB-THR-' + Date.now();
+let sessionUser = null;
+let driverThreadId = null;
 
-function switchTab(name, el) {
-  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-  el.classList.add('active');
-  document.getElementById('tab-' + name).classList.add('active');
-  if (name === 'board') loadBoard();
+function fillDriver(id) { document.getElementById('drv-id').value = id; document.getElementById('drv-pin').value = '1234'; }
+function fillOps(u) { document.getElementById('ops-user').value = u; document.getElementById('ops-pass').value = 'setuhaul2026'; }
+
+async function loginDriver() {
+  const id = document.getElementById('drv-id').value;
+  const pin = document.getElementById('drv-pin').value;
+  const res = await fetch('/api/auth/driver', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({identifier:id, pin}) });
+  const data = await res.json();
+  if (data.status !== 'OK') { document.getElementById('drv-err').textContent = data.message; return; }
+  document.getElementById('drv-err').textContent = '';
+  sessionUser = data;
+  driverThreadId = 'THR-WEB-' + data.user.driver_id + '-' + Date.now();
+  showPortal('driver');
 }
 
-function appendMsg(role, text) {
-  const box = document.getElementById('chat-box');
-  const div = document.createElement('div');
-  div.className = 'msg ' + role;
-  div.textContent = text;
-  box.appendChild(div);
-  box.scrollTop = box.scrollHeight;
+async function loginOps() {
+  const username = document.getElementById('ops-user').value;
+  const password = document.getElementById('ops-pass').value;
+  const res = await fetch('/api/auth/operator', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({username, password}) });
+  const data = await res.json();
+  if (data.status !== 'OK') { document.getElementById('ops-err').textContent = data.message; return; }
+  document.getElementById('ops-err').textContent = '';
+  sessionUser = data;
+  document.getElementById('ops-fac-select').value = data.user.facility_id;
+  showPortal('ops');
 }
 
-async function startPreset(driverId, text) {
-  currentDriver = driverId;
-  currentThread = 'WEB-THR-' + Date.now();
-  document.getElementById('active-driver').textContent = driverId;
-  document.getElementById('active-thread').textContent = currentThread;
-  document.getElementById('chat-box').innerHTML = '';
-  document.getElementById('msg-input').value = text;
-  await sendMessage();
+function showPortal(role) {
+  document.getElementById('view-login').classList.add('hidden');
+  document.getElementById('logout-btn').classList.remove('hidden');
+  document.getElementById('user-badge').classList.remove('hidden');
+  if (role === 'driver') {
+    document.getElementById('view-driver').classList.remove('hidden');
+    document.getElementById('user-badge').textContent = 'Driver: ' + sessionUser.user.driver_name + ' (' + sessionUser.user.driver_id + ')';
+    document.getElementById('chat-box').innerHTML = '<div class="msg agent">Hello ' + sessionUser.user.driver_name + '. You are signed in. Report a delay, ask about your current slot, or request a reschedule below.</div>';
+    loadDriverData();
+  } else {
+    document.getElementById('view-ops').classList.remove('hidden');
+    document.getElementById('user-badge').textContent = 'Operator: ' + sessionUser.user.name;
+    loadOpsData();
+  }
 }
 
-async function sendMessage() {
-  const input = document.getElementById('msg-input');
-  const text = input.value.trim();
+function logout() {
+  sessionUser = null;
+  document.getElementById('view-driver').classList.add('hidden');
+  document.getElementById('view-ops').classList.add('hidden');
+  document.getElementById('view-login').classList.remove('hidden');
+  document.getElementById('logout-btn').classList.add('hidden');
+  document.getElementById('user-badge').classList.add('hidden');
+}
+
+async function loadDriverData() {
+  const u = sessionUser.user;
+  document.getElementById('driver-profile').innerHTML = `Carrier: <strong>${u.carrier_name}</strong> &bull; Phone: ${u.phone} &bull; Licence: ${u.licence_number}`;
+  const res = await fetch('/api/driver/' + u.driver_id);
+  const data = await res.json();
+  const box = document.getElementById('driver-shipments');
+  if (!data.shipments.length) { box.innerHTML = '<p style="color:var(--muted);">No shipments assigned.</p>'; return; }
+  box.innerHTML = data.shipments.map(s => `
+    <div class="ship-item">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong>${s.order_reference} (${s.shipment_id})</strong>
+        <span class="badge ${s.current_status==='CANCELLED'?'badge-red':'badge-green'}">${s.current_status}</span>
+      </div>
+      <div style="font-size:12px; color:var(--muted); margin-top:4px;">
+        ${s.origin_city} &rarr; ${s.facility_name} &bull; ${s.product_category} (${s.required_dock_type}, ${s.priority_code})
+      </div>
+      <div style="margin-top:8px; font-size:13px;">
+        ${s.appointment_id
+          ? `Booked: <strong style="color:var(--accent);">Dock ${s.dock_code} (${s.slot_start_ts.slice(11,16)}-${s.slot_end_ts.slice(11,16)})</strong> <span class="badge badge-amber">${s.appointment_status}</span>
+             <button class="btn btn-danger btn-sm" style="margin-left:8px;" onclick="cancelAppt('${s.shipment_id}')">Cancel</button>`
+          : '<span style="color:var(--muted);">No active dock appointment booked</span>'}
+      </div>
+    </div>`).join('');
+}
+
+async function cancelAppt(shipmentId) {
+  await fetch('/api/driver/cancel', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({shipment_id:shipmentId}) });
+  loadDriverData();
+}
+
+async function sendChat() {
+  const inp = document.getElementById('msg-input');
+  const text = inp.value.trim();
   if (!text) return;
-  input.value = '';
-  appendMsg('driver', text);
+  inp.value = '';
+  const box = document.getElementById('chat-box');
+  box.innerHTML += `<div class="msg driver">${text}</div>`;
+  box.scrollTop = box.scrollHeight;
   const res = await fetch('/api/chat', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({thread_id: currentThread, driver_id: currentDriver, message: text})
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ thread_id: driverThreadId, driver_id: sessionUser.user.driver_id, message: text })
   });
   const data = await res.json();
-  document.getElementById('agent-state').textContent = data.state;
-  appendMsg('agent', data.reply);
+  box.innerHTML += `<div class="msg agent">${data.reply}</div>`;
+  box.scrollTop = box.scrollHeight;
+  loadDriverData();
+}
+
+function switchOpsTab(name, el) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  el.classList.add('active');
+  ['esc','docks','conc'].forEach(t => document.getElementById('ops-tab-' + t).classList.add('hidden'));
+  document.getElementById('ops-tab-' + name).classList.remove('hidden');
+}
+
+async function loadOpsData() {
+  const facId = document.getElementById('ops-fac-select').value;
+  const res = await fetch('/api/ops/' + facId);
+  const data = await res.json();
+  document.getElementById('ops-facility-title').textContent = data.facility.facility_name || facId;
+
+  const openSlots = data.slots.filter(s => !s.appointment_id);
+  const bookedSlots = data.slots.filter(s => s.appointment_id);
+  document.getElementById('kpi-open').textContent = openSlots.length;
+  document.getElementById('kpi-booked').textContent = bookedSlots.length;
+  document.getElementById('kpi-esc').textContent = data.escalations.length;
+  document.getElementById('kpi-out').textContent = data.outages.length;
+
+  // Escalations
+  const escBox = document.getElementById('ops-esc-list');
+  if (!data.escalations.length) {
+    escBox.innerHTML = '<p style="color:var(--green);">All clear — no pending escalations.</p>';
+  } else {
+    const slotOpts = openSlots.map(s => `<option value="${s.slot_id}">Dock ${s.dock_code} (${s.dock_type}) ${s.slot_start_ts.slice(11,16)}-${s.slot_end_ts.slice(11,16)}</option>`).join('');
+    escBox.innerHTML = `<table><thead><tr><th>Exception</th><th>Shipment / Driver</th><th>Priority &amp; Type</th><th>Reason</th><th>Coordinator Action</th></tr></thead><tbody>` +
+      data.escalations.map(e => `
+        <tr>
+          <td><strong>${e.exception_id}</strong><br/><span class="badge badge-red">${e.exception_status}</span></td>
+          <td>${e.order_reference || e.shipment_id}<br/><small style="color:var(--muted);">${e.driver_name || ''} (${e.phone || ''})</small></td>
+          <td><span class="badge badge-amber">${e.priority_code || 'STD'}</span><br/><small>${e.required_dock_type || ''}</small></td>
+          <td>${e.description}</td>
+          <td style="min-width:240px;">
+            <select id="slot-sel-${e.exception_id}" style="margin-bottom:6px;">${slotOpts}</select>
+            <div style="display:flex; gap:6px;">
+              <button class="btn btn-primary btn-sm" onclick="resolveEsc('${e.exception_id}','ASSIGN_SLOT')">Override &amp; Book</button>
+              <button class="btn btn-sm" onclick="resolveEsc('${e.exception_id}','HOLD_YARD')">Stage in Yard</button>
+            </div>
+          </td>
+        </tr>`).join('') + `</tbody></table>`;
+  }
+
+  // Dock select & lists
+  document.getElementById('out-dock').innerHTML = data.docks.map(d => `<option value="${d.dock_id}">Dock ${d.dock_code} (${d.dock_type})</option>`).join('');
+  document.getElementById('ops-outages-list').innerHTML = data.outages.length
+    ? `<table><thead><tr><th>Dock</th><th>Event</th><th>Window</th><th>Reason</th></tr></thead><tbody>` +
+      data.outages.map(o => `<tr><td>${o.dock_code}</td><td><span class="badge badge-red">${o.event_type}</span></td><td>${o.event_start_ts.slice(11,16)}-${o.event_end_ts.slice(11,16)}</td><td>${o.reason}</td></tr>`).join('') + `</tbody></table>`
+    : '<p style="color:var(--muted); font-size:13px;">No active dock outages.</p>';
+
+  document.getElementById('ops-slots-list').innerHTML = `<table><thead><tr><th>Slot</th><th>Dock</th><th>Time</th><th>Status</th></tr></thead><tbody>` +
+    data.slots.map(s => `<tr><td>${s.slot_id}</td><td>${s.dock_code} (${s.dock_type})</td><td>${s.slot_start_ts.slice(11,16)}-${s.slot_end_ts.slice(11,16)}</td><td>${s.shipment_id ? `<span class="badge badge-amber">${s.shipment_id}</span>` : '<span class="badge badge-green">OPEN</span>'}</td></tr>`).join('') + `</tbody></table>`;
+}
+
+async function resolveEsc(excId, action) {
+  const slotSel = document.getElementById('slot-sel-' + excId);
+  const slotId = slotSel ? slotSel.value : null;
+  const res = await fetch('/api/ops/resolve-escalation', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ exception_id: excId, action, slot_id: slotId, operator_notes: 'Resolved by ' + sessionUser.user.name })
+  });
+  const data = await res.json();
+  alert(data.message);
+  loadOpsData();
+}
+
+async function submitOutage() {
+  const res = await fetch('/api/ops/report-outage', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({
+      dock_id: document.getElementById('out-dock').value,
+      event_type: document.getElementById('out-type').value,
+      start_ts: document.getElementById('out-start').value,
+      end_ts: document.getElementById('out-end').value,
+      reason: document.getElementById('out-reason').value
+    })
+  });
+  const data = await res.json();
+  alert(data.message);
+  loadOpsData();
 }
 
 async function runConcurrency() {
   document.getElementById('conc-summary').innerHTML = '<span style="color:var(--accent);">Running 10-thread barrier test...</span>';
-  const res = await fetch('/api/concurrency-test', {method: 'POST'});
+  const res = await fetch('/api/concurrency-test', {method:'POST'});
   const data = await res.json();
-  if (data.status === 'error') {
-    document.getElementById('conc-summary').innerHTML = `<span class="badge badge-red">${data.message}</span>`;
-    return;
-  }
+  if (data.status === 'error') { document.getElementById('conc-summary').innerHTML = `<span class="badge badge-red">${data.message}</span>`; return; }
   document.getElementById('conc-summary').innerHTML = `
-    <div style="display:flex; gap:16px; flex-wrap:wrap; background:#0f172a; padding:12px; border-radius:8px; border:1px solid var(--border);">
+    <div style="display:flex; gap:16px; flex-wrap:wrap; background:#0f172a; padding:12px; border-radius:8px; border:1px solid var(--border); margin-bottom:12px;">
       <div>Target Slot: <strong>${data.slot_id} (Dock ${data.dock_code}, ${data.slot_time})</strong></div>
       <div>Confirmed: <span class="badge badge-green">${data.confirmed_count}</span></div>
-      <div>Gracefully Rejected: <span class="badge badge-amber">${data.rejected_count}</span></div>
+      <div>Rejected: <span class="badge badge-amber">${data.rejected_count}</span></div>
       <div>Double Bookings: <span class="badge badge-green">0</span></div>
     </div>`;
-  let rows = data.results.map(r => `
-    <tr>
-      <td>Worker ${String(r.worker).padStart(2,'0')}</td>
-      <td>${r.shipment_id}</td>
-      <td><span class="badge ${r.status==='BOOKING_CONFIRMED' ? 'badge-green' : 'badge-amber'}">${r.status}</span></td>
-      <td>${r.latency_ms} ms</td>
-      <td>${r.message}</td>
-    </tr>`).join('');
-  document.getElementById('conc-table').innerHTML = `<table><thead><tr><th>Thread</th><th>Shipment</th><th>Outcome</th><th>Latency</th><th>Engine Response</th></tr></thead><tbody>${rows}</tbody></table>`;
-}
-
-async function loadBoard() {
-  const res = await fetch('/api/dashboard');
-  const data = await res.json();
-  let oRows = data.outages.map(o => `<tr><td>${o.dock_code}</td><td><span class="badge badge-red">${o.event_type}</span></td><td>${o.event_start_ts.slice(11,16)} - ${o.event_end_ts.slice(11,16)}</td><td>${o.reason}</td></tr>`).join('');
-  document.getElementById('outages-box').innerHTML = `<h4>Active Dock Outages &amp; Maintenance</h4><table><thead><tr><th>Dock</th><th>Event</th><th>Window</th><th>Reason</th></tr></thead><tbody>${oRows}</tbody></table>`;
-  let sRows = data.slots.map(s => `<tr><td>${s.slot_id}</td><td>${s.dock_code} (${s.dock_type})</td><td>${s.slot_start_ts.slice(11,16)} - ${s.slot_end_ts.slice(11,16)}</td><td>${s.shipment_id ? `<span class="badge badge-amber">${s.shipment_id} (${s.appointment_status})</span>` : '<span class="badge badge-green">OPEN</span>'}</td></tr>`).join('');
-  document.getElementById('slots-box').innerHTML = `<h4>Jaipur Slots Snapshot</h4><table><thead><tr><th>Slot ID</th><th>Dock</th><th>Time</th><th>Status</th></tr></thead><tbody>${sRows}</tbody></table>`;
+  document.getElementById('conc-table').innerHTML = `<table><thead><tr><th>Thread</th><th>Shipment</th><th>Outcome</th><th>Latency</th><th>Engine Response</th></tr></thead><tbody>` +
+    data.results.map(r => `<tr><td>Worker ${String(r.worker).padStart(2,'0')}</td><td>${r.shipment_id}</td><td><span class="badge ${r.status==='BOOKING_CONFIRMED'?'badge-green':'badge-amber'}">${r.status}</span></td><td>${r.latency_ms} ms</td><td>${r.message}</td></tr>`).join('') + `</tbody></table>`;
 }
 
 async function resetDB() {
-  const res = await fetch('/api/reset', {method: 'POST'});
+  const res = await fetch('/api/reset', {method:'POST'});
   const data = await res.json();
   alert(data.message);
-  document.getElementById('chat-box').innerHTML = '<div class="msg agent">Database reset to clean 4 August 2026 snapshot. Ready for demo!</div>';
+  if (sessionUser) {
+    if (sessionUser.role === 'DRIVER') loadDriverData();
+    else loadOpsData();
+  }
 }
 </script>
 </body>
