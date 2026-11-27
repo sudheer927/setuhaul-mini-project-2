@@ -393,6 +393,7 @@ def index():
       <div class="tab active" onclick="switchOpsTab('esc', this)">1. Escalation Queue (Human Takeover)</div>
       <div class="tab" onclick="switchOpsTab('docks', this)">2. Live Dock Schedule &amp; Outages</div>
       <div class="tab" onclick="switchOpsTab('conc', this)">3. Concurrency Integrity Lab</div>
+      <div class="tab" onclick="switchOpsTab('audit', this)">4. Audit &amp; Appointment History</div>
     </div>
 
     <!-- OPS TAB 1: ESCALATIONS -->
@@ -441,6 +442,13 @@ def index():
       </div>
       <div id="conc-summary" style="margin-top:16px;"></div>
       <div id="conc-table"></div>
+    </div>
+
+    <!-- OPS TAB 4: AUDIT HISTORY -->
+    <div id="ops-tab-audit" class="card hidden">
+      <h3>Appointment Audit Trail (Active &amp; Historical Records)</h3>
+      <p style="font-size:13px; color:var(--muted); margin-top:0;">Every booking, reschedule, cancellation, and no-show is preserved in the backend SQLite ledger. Only rows marked <code>ACTIVE</code> hold live dock capacity.</p>
+      <div id="ops-audit-list" style="max-height:460px; overflow-y:auto;"></div>
     </div>
   </div>
 
@@ -520,10 +528,21 @@ async function loadDriverData() {
       </div>
       <div style="margin-top:8px; font-size:13px;">
         ${s.appointment_id
-          ? `Booked: <strong style="color:var(--accent);">Dock ${s.dock_code} (${s.slot_start_ts.slice(11,16)}-${s.slot_end_ts.slice(11,16)})</strong> <span class="badge badge-amber">${s.appointment_status}</span>
+          ? `Active: <strong style="color:var(--accent);">Dock ${s.dock_code} (${s.slot_start_ts.slice(11,16)}-${s.slot_end_ts.slice(11,16)})</strong> <span class="badge badge-green">ACTIVE &bull; ${s.appointment_status}</span>
              <button class="btn btn-danger btn-sm" style="margin-left:8px;" onclick="cancelAppt('${s.shipment_id}')">Cancel</button>`
           : '<span style="color:var(--muted);">No active dock appointment booked</span>'}
       </div>
+      ${(s.history && s.history.filter(h => !h.is_current).length)
+        ? `<div style="margin-top:10px; padding-top:8px; border-top:1px dashed var(--border); font-size:12px; color:var(--muted);">
+             <strong>Previous Appointment History:</strong>
+             ${s.history.filter(h => !h.is_current).map(h => `
+               <div style="margin-top:4px;">
+                 &bull; Dock ${h.dock_code} (${h.slot_start_ts.slice(11,16)}-${h.slot_end_ts.slice(11,16)})
+                 <span class="badge badge-red">${h.appointment_status}</span>
+                 ${h.cancellation_reason ? `<span>&mdash; ${h.cancellation_reason}</span>` : ''}
+               </div>`).join('')}
+           </div>`
+        : ''}
     </div>`).join('');
 }
 
@@ -553,7 +572,7 @@ async function sendChat() {
 function switchOpsTab(name, el) {
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   el.classList.add('active');
-  ['esc','docks','conc'].forEach(t => document.getElementById('ops-tab-' + t).classList.add('hidden'));
+  ['esc','docks','conc','audit'].forEach(t => document.getElementById('ops-tab-' + t).classList.add('hidden'));
   document.getElementById('ops-tab-' + name).classList.remove('hidden');
 }
 
@@ -602,6 +621,22 @@ async function loadOpsData() {
 
   document.getElementById('ops-slots-list').innerHTML = `<table><thead><tr><th>Slot</th><th>Dock</th><th>Time</th><th>Status</th></tr></thead><tbody>` +
     data.slots.map(s => `<tr><td>${s.slot_id}</td><td>${s.dock_code} (${s.dock_type})</td><td>${s.slot_start_ts.slice(11,16)}-${s.slot_end_ts.slice(11,16)}</td><td>${s.shipment_id ? `<span class="badge badge-amber">${s.shipment_id}</span>` : '<span class="badge badge-green">OPEN</span>'}</td></tr>`).join('') + `</tbody></table>`;
+
+  const auditBox = document.getElementById('ops-audit-list');
+  if (data.audit_history && data.audit_history.length) {
+    auditBox.innerHTML = `<table><thead><tr><th>Appt ID</th><th>Order / Driver</th><th>Dock &amp; Time</th><th>State</th><th>Source</th><th>Reason / Note</th></tr></thead><tbody>` +
+      data.audit_history.map(a => `
+        <tr>
+          <td><small>${a.appointment_id}</small></td>
+          <td><strong>${a.order_reference}</strong><br/><small style="color:var(--muted);">${a.driver_name || ''}</small></td>
+          <td>Dock ${a.dock_code}<br/><small>${a.slot_start_ts.slice(11,16)}-${a.slot_end_ts.slice(11,16)}</small></td>
+          <td>${a.is_current ? `<span class="badge badge-green">ACTIVE &bull; ${a.appointment_status}</span>` : `<span class="badge badge-red">${a.appointment_status}</span>`}</td>
+          <td><small>${a.booking_source}</small></td>
+          <td><small style="color:var(--muted);">${a.cancellation_reason || (a.is_current ? 'Current live booking' : 'Superseded')}</small></td>
+        </tr>`).join('') + `</tbody></table>`;
+  } else {
+    auditBox.innerHTML = '<p style="color:var(--muted);">No appointment records found.</p>';
+  }
 }
 
 async function resolveEsc(excId, action) {

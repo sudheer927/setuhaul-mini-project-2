@@ -492,6 +492,18 @@ def get_driver_portal_data(driver_id: str) -> Dict[str, Any]:
             ORDER BY s.original_eta_ts;
         """, (driver_id,))
         shipments = [dict(r) for r in cur.fetchall()]
+        for shp in shipments:
+            cur.execute("""
+                SELECT a.appointment_id, a.appointment_status, a.booking_source, a.is_current,
+                       a.booked_at, a.cancelled_at, a.cancellation_reason,
+                       d.dock_code, sl.slot_start_ts, sl.slot_end_ts
+                FROM appointments a
+                JOIN appointment_slots sl ON a.slot_id = sl.slot_id
+                JOIN docks d ON sl.dock_id = d.dock_id
+                WHERE a.shipment_id = ?
+                ORDER BY a.is_current DESC, a.booked_at DESC;
+            """, (shp["shipment_id"],))
+            shp["history"] = [dict(h) for h in cur.fetchall()]
         return {"shipments": shipments}
     finally:
         conn.close()
@@ -570,12 +582,30 @@ def get_operations_portal_data(facility_id: str = "FAC-JAI-01") -> Dict[str, Any
         """, (facility_id,))
         outages = [dict(r) for r in cur.fetchall()]
 
+        cur.execute("""
+            SELECT a.appointment_id, a.shipment_id, s.order_reference, dr.driver_name,
+                   d.dock_code, sl.slot_start_ts, sl.slot_end_ts,
+                   a.appointment_status, a.booking_source, a.is_current,
+                   a.booked_at, a.cancelled_at, a.cancellation_reason, a.updated_at
+            FROM appointments a
+            JOIN shipments s ON a.shipment_id = s.shipment_id
+            LEFT JOIN drivers dr ON s.driver_id = dr.driver_id
+            JOIN appointment_slots sl ON a.slot_id = sl.slot_id
+            JOIN docks d ON sl.dock_id = d.dock_id
+            WHERE s.destination_facility_id = ?
+              AND s.shipment_id NOT LIKE 'SHP-TEST%'
+            ORDER BY a.updated_at DESC, a.booked_at DESC
+            LIMIT 60;
+        """, (facility_id,))
+        audit_history = [dict(r) for r in cur.fetchall()]
+
         return {
             "facility": facility,
             "docks": docks,
             "slots": slots,
             "escalations": escalations,
             "outages": outages,
+            "audit_history": audit_history,
         }
     finally:
         conn.close()
