@@ -1,0 +1,434 @@
+{
+  "1. Missing Facility Contact Data": {
+    "query": "SELECT contact_id, facility_id, contact_name, contact_role, phone, email \n        FROM facility_contacts \n        WHERE email IS NULL OR phone IS NULL;",
+    "matches": [
+      {
+        "contact_id": "CON005",
+        "facility_id": "FAC-GGN-01",
+        "contact_name": "Vacant Position",
+        "contact_role": "NIGHT_SHIFT_COORDINATOR",
+        "phone": "+91-124-5001209",
+        "email": null
+      }
+    ]
+  },
+  "2. Ambiguous Chat Threads (Driver with Multiple Shipments or Missing Shipment ID)": {
+    "query": "SELECT t.thread_id, t.driver_id, d.driver_name, t.shipment_id, t.thread_status, m.message_text\n        FROM chat_threads t\n        JOIN drivers d ON t.driver_id = d.driver_id\n        LEFT JOIN chat_messages m ON t.thread_id = m.thread_id\n        WHERE t.shipment_id IS NULL;",
+    "matches": [
+      {
+        "thread_id": "THR010",
+        "driver_id": "DRV004",
+        "driver_name": "Sandeep Meena",
+        "shipment_id": null,
+        "thread_status": "WAITING_FOR_DRIVER",
+        "message_text": "I will be late by 45 minutes."
+      },
+      {
+        "thread_id": "THR010",
+        "driver_id": "DRV004",
+        "driver_name": "Sandeep Meena",
+        "shipment_id": null,
+        "thread_status": "WAITING_FOR_DRIVER",
+        "message_text": "You have two shipments assigned today. Are you referring to ORD-260804-004 or the later ORD-260804-020?"
+      }
+    ]
+  },
+  "3. Inbound Duplicate Messages": {
+    "query": "SELECT chat_message_id, thread_id, sender_type, message_text, is_duplicate, message_ts\n        FROM chat_messages \n        WHERE is_duplicate = 1;",
+    "matches": [
+      {
+        "chat_message_id": "MSG015",
+        "thread_id": "THR009",
+        "sender_type": "DRIVER",
+        "message_text": "Traffic after Shahpura. Reaching around 11:20. Any slot after 12?",
+        "is_duplicate": 1,
+        "message_ts": "2026-08-04T09:35:02+05:30"
+      }
+    ]
+  },
+  "4. Dock Status Events (Breakdown / Overrun / Maintenance)": {
+    "query": "SELECT e.dock_event_id, e.dock_id, d.dock_code, d.dock_type, e.event_type, e.event_start_ts, e.event_end_ts, e.reason\n        FROM dock_status_events e\n        JOIN docks d ON e.dock_id = d.dock_id\n        ORDER BY e.event_start_ts;",
+    "matches": [
+      {
+        "dock_event_id": "DEVT003",
+        "dock_id": "DOCK-JAI-D2",
+        "dock_code": "D2",
+        "dock_type": "STANDARD",
+        "event_type": "CAPACITY_REDUCTION",
+        "event_start_ts": "2026-08-04T08:00:00+05:30",
+        "event_end_ts": "2026-08-04T09:20:00+05:30",
+        "reason": "Unload overrun from prior shift reduced turnover speed"
+      },
+      {
+        "dock_event_id": "DEVT001",
+        "dock_id": "DOCK-JAI-D3",
+        "dock_code": "D3",
+        "dock_type": "STANDARD",
+        "event_type": "BREAKDOWN",
+        "event_start_ts": "2026-08-04T09:15:00+05:30",
+        "event_end_ts": "2026-08-04T13:00:00+05:30",
+        "reason": "Hydraulic dock leveller failure"
+      },
+      {
+        "dock_event_id": "DEVT002",
+        "dock_id": "DOCK-JAI-D5",
+        "dock_code": "D5",
+        "dock_type": "REEFER",
+        "event_type": "MAINTENANCE",
+        "event_start_ts": "2026-08-04T18:00:00+05:30",
+        "event_end_ts": "2026-08-04T22:00:00+05:30",
+        "reason": "Planned refrigeration power maintenance"
+      }
+    ]
+  },
+  "5. Confirmed Appointments Overlapping with Dock Outages (Breakdown Impact)": {
+    "query": "SELECT a.appointment_id, a.shipment_id, a.slot_id, s.slot_start_ts, s.slot_end_ts, \n               d.dock_code, d.dock_type, e.dock_event_id, e.event_type, e.reason\n        FROM appointments a\n        JOIN appointment_slots s ON a.slot_id = s.slot_id\n        JOIN docks d ON s.dock_id = d.dock_id\n        JOIN dock_status_events e ON d.dock_id = e.dock_id\n        WHERE a.appointment_status IN ('CONFIRMED', 'PENDING_CONFIRMATION', 'IN_PROGRESS')\n          AND NOT (s.slot_end_ts <= e.event_start_ts OR s.slot_start_ts >= e.event_end_ts);",
+    "matches": [
+      {
+        "appointment_id": "APT1002",
+        "shipment_id": "SHP1002",
+        "slot_id": "SLOT-JAI-015",
+        "slot_start_ts": "2026-08-04T08:00:00+05:30",
+        "slot_end_ts": "2026-08-04T09:00:00+05:30",
+        "dock_code": "D2",
+        "dock_type": "STANDARD",
+        "dock_event_id": "DEVT003",
+        "event_type": "CAPACITY_REDUCTION",
+        "reason": "Unload overrun from prior shift reduced turnover speed"
+      },
+      {
+        "appointment_id": "APT1004",
+        "shipment_id": "SHP1004",
+        "slot_id": "SLOT-JAI-016",
+        "slot_start_ts": "2026-08-04T09:00:00+05:30",
+        "slot_end_ts": "2026-08-04T10:00:00+05:30",
+        "dock_code": "D2",
+        "dock_type": "STANDARD",
+        "dock_event_id": "DEVT003",
+        "event_type": "CAPACITY_REDUCTION",
+        "reason": "Unload overrun from prior shift reduced turnover speed"
+      },
+      {
+        "appointment_id": "APT1005",
+        "shipment_id": "SHP1005",
+        "slot_id": "SLOT-JAI-030",
+        "slot_start_ts": "2026-08-04T09:00:00+05:30",
+        "slot_end_ts": "2026-08-04T10:00:00+05:30",
+        "dock_code": "D3",
+        "dock_type": "STANDARD",
+        "dock_event_id": "DEVT001",
+        "event_type": "BREAKDOWN",
+        "reason": "Hydraulic dock leveller failure"
+      }
+    ]
+  },
+  "6. Reefer Constraint Conflict (SHP1015 Reefer Truck vs Reefer Dock Maintenance)": {
+    "query": "SELECT s.shipment_id, s.required_dock_type, e.declared_eta_ts, d.dock_code, dev.event_type, dev.event_start_ts, dev.event_end_ts, dev.reason\n        FROM shipments s\n        JOIN driver_exceptions e ON s.shipment_id = e.shipment_id\n        JOIN docks d ON d.facility_id = s.destination_facility_id AND d.dock_type = s.required_dock_type\n        LEFT JOIN dock_status_events dev ON dev.dock_id = d.dock_id\n        WHERE s.shipment_id = 'SHP1015';",
+    "matches": [
+      {
+        "shipment_id": "SHP1015",
+        "required_dock_type": "REEFER",
+        "declared_eta_ts": "2026-08-04T18:30:00+05:30",
+        "dock_code": "D5",
+        "event_type": "MAINTENANCE",
+        "event_start_ts": "2026-08-04T18:00:00+05:30",
+        "event_end_ts": "2026-08-04T22:00:00+05:30",
+        "reason": "Planned refrigeration power maintenance"
+      }
+    ]
+  },
+  "7. Heavy Vehicle Slot Duration Requirement (SHP1016 31t load needing 90m)": {
+    "query": "SELECT s.shipment_id, s.load_weight_kg, s.required_dock_type, s.expected_unload_min, \n               sl.slot_id, sl.slot_start_ts, sl.slot_end_ts,\n               (strftime('%s', sl.slot_end_ts) - strftime('%s', sl.slot_start_ts)) / 60 as slot_duration_min\n        FROM shipments s\n        JOIN appointments a ON s.shipment_id = a.shipment_id\n        JOIN appointment_slots sl ON a.slot_id = sl.slot_id\n        WHERE s.shipment_id = 'SHP1016';",
+    "matches": [
+      {
+        "shipment_id": "SHP1016",
+        "load_weight_kg": 31000,
+        "required_dock_type": "HEAVY",
+        "expected_unload_min": 90,
+        "slot_id": "SLOT-JAI-072",
+        "slot_start_ts": "2026-08-04T09:30:00+05:30",
+        "slot_end_ts": "2026-08-04T11:00:00+05:30",
+        "slot_duration_min": 90
+      }
+    ]
+  },
+  "8. Peak Hour Standard Slot Competition (10:30 to 12:30 at Jaipur)": {
+    "query": "SELECT s.shipment_id, s.priority_code, s.required_dock_type, s.expected_unload_min,\n               e.declared_eta_ts, a.slot_id, a.appointment_status\n        FROM shipments s\n        JOIN driver_exceptions e ON s.shipment_id = e.shipment_id\n        LEFT JOIN appointments a ON s.shipment_id = a.shipment_id AND a.is_current = 1\n        WHERE s.destination_facility_id = 'FAC-JAI-01'\n          AND e.declared_eta_ts BETWEEN '2026-08-04T10:00:00+05:30' AND '2026-08-04T12:30:00+05:30'\n        ORDER BY s.priority_code DESC, e.declared_eta_ts ASC;",
+    "matches": [
+      {
+        "shipment_id": "SHP1013",
+        "priority_code": "NORMAL",
+        "required_dock_type": "STANDARD",
+        "expected_unload_min": 60,
+        "declared_eta_ts": "2026-08-04T11:00:00+05:30",
+        "slot_id": "SLOT-JAI-018",
+        "appointment_status": "PENDING_CONFIRMATION"
+      },
+      {
+        "shipment_id": "SHP1012",
+        "priority_code": "NORMAL",
+        "required_dock_type": "STANDARD",
+        "expected_unload_min": 45,
+        "declared_eta_ts": "2026-08-04T11:10:00+05:30",
+        "slot_id": null,
+        "appointment_status": null
+      },
+      {
+        "shipment_id": "SHP1006",
+        "priority_code": "HIGH",
+        "required_dock_type": "STANDARD",
+        "expected_unload_min": 45,
+        "declared_eta_ts": "2026-08-04T11:20:00+05:30",
+        "slot_id": "SLOT-JAI-045",
+        "appointment_status": "CONFIRMED"
+      },
+      {
+        "shipment_id": "SHP1006",
+        "priority_code": "HIGH",
+        "required_dock_type": "STANDARD",
+        "expected_unload_min": 45,
+        "declared_eta_ts": "2026-08-04T11:20:00+05:30",
+        "slot_id": "SLOT-JAI-045",
+        "appointment_status": "CONFIRMED"
+      },
+      {
+        "shipment_id": "SHP1016",
+        "priority_code": "HIGH",
+        "required_dock_type": "HEAVY",
+        "expected_unload_min": 90,
+        "declared_eta_ts": "2026-08-04T12:00:00+05:30",
+        "slot_id": null,
+        "appointment_status": null
+      },
+      {
+        "shipment_id": "SHP1014",
+        "priority_code": "CRITICAL",
+        "required_dock_type": "STANDARD",
+        "expected_unload_min": 75,
+        "declared_eta_ts": "2026-08-04T11:25:00+05:30",
+        "slot_id": "SLOT-JAI-004",
+        "appointment_status": "PENDING_CONFIRMATION"
+      }
+    ]
+  },
+  "9. Yard Queue & Early Truck Arrival (Early truck present in yard)": {
+    "query": "SELECT c.checkin_id, c.shipment_id, c.gate_in_ts, c.arrival_state, c.queue_state, c.queue_position,\n               a.slot_id, s.slot_start_ts, s.slot_end_ts, c.notes\n        FROM facility_checkins c\n        LEFT JOIN appointments a ON c.shipment_id = a.shipment_id AND a.is_current = 1\n        LEFT JOIN appointment_slots s ON a.slot_id = s.slot_id\n        WHERE c.facility_id = 'FAC-JAI-01'\n        ORDER BY c.queue_position;",
+    "matches": [
+      {
+        "checkin_id": "CHK1001",
+        "shipment_id": "SHP1001",
+        "gate_in_ts": "2026-08-04T07:35:00+05:30",
+        "arrival_state": "EARLY",
+        "queue_state": "COMPLETED",
+        "queue_position": null,
+        "slot_id": "SLOT-JAI-001",
+        "slot_start_ts": "2026-08-04T08:00:00+05:30",
+        "slot_end_ts": "2026-08-04T09:00:00+05:30",
+        "notes": "Completed before planned slot end."
+      },
+      {
+        "checkin_id": "CHK1002",
+        "shipment_id": "SHP1002",
+        "gate_in_ts": "2026-08-04T07:58:00+05:30",
+        "arrival_state": "ON_TIME",
+        "queue_state": "IN_DOCK",
+        "queue_position": null,
+        "slot_id": "SLOT-JAI-015",
+        "slot_start_ts": "2026-08-04T08:00:00+05:30",
+        "slot_end_ts": "2026-08-04T09:00:00+05:30",
+        "notes": "Unload running longer than planned."
+      },
+      {
+        "checkin_id": "CHK1003",
+        "shipment_id": "SHP1003",
+        "gate_in_ts": "2026-08-04T08:20:00+05:30",
+        "arrival_state": "EARLY",
+        "queue_state": "WAITING_EARLY",
+        "queue_position": 1,
+        "slot_id": "SLOT-JAI-002",
+        "slot_start_ts": "2026-08-04T09:00:00+05:30",
+        "slot_end_ts": "2026-08-04T10:00:00+05:30",
+        "notes": "Arrived 40 minutes before appointment; asking whether an earlier dock is possible."
+      },
+      {
+        "checkin_id": "CHK1005",
+        "shipment_id": "SHP1005",
+        "gate_in_ts": "2026-08-04T09:05:00+05:30",
+        "arrival_state": "LATE",
+        "queue_state": "WAITING_DOCK_UNAVAILABLE",
+        "queue_position": 2,
+        "slot_id": "SLOT-JAI-030",
+        "slot_start_ts": "2026-08-04T09:00:00+05:30",
+        "slot_end_ts": "2026-08-04T10:00:00+05:30",
+        "notes": "Assigned dock D3 failed before truck could be called in."
+      },
+      {
+        "checkin_id": "CHK1004",
+        "shipment_id": "SHP1004",
+        "gate_in_ts": "2026-08-04T09:25:00+05:30",
+        "arrival_state": "LATE",
+        "queue_state": "WAITING_LATE",
+        "queue_position": 3,
+        "slot_id": "SLOT-JAI-016",
+        "slot_start_ts": "2026-08-04T09:00:00+05:30",
+        "slot_end_ts": "2026-08-04T10:00:00+05:30",
+        "notes": "Original 09:00 slot has started; truck is waiting for a new instruction."
+      }
+    ]
+  },
+  "10. Inactive / Cancelled Shipment Receiving Driver Inquiries": {
+    "query": "SELECT s.shipment_id, s.current_status, t.thread_id, m.chat_message_id, m.message_text\n        FROM shipments s\n        JOIN chat_threads t ON s.shipment_id = t.shipment_id\n        JOIN chat_messages m ON t.thread_id = m.thread_id\n        WHERE s.current_status = 'CANCELLED';",
+    "matches": [
+      {
+        "shipment_id": "SHP1019",
+        "current_status": "CANCELLED",
+        "thread_id": "THR012",
+        "chat_message_id": "MSG019",
+        "message_text": "Is my 4 PM slot still active?"
+      },
+      {
+        "shipment_id": "SHP1019",
+        "current_status": "CANCELLED",
+        "thread_id": "THR012",
+        "chat_message_id": "MSG020",
+        "message_text": "The shipment and its appointment were cancelled. Please contact dispatch before travelling."
+      }
+    ]
+  },
+  "11. Unread or Failed Outbound Operational Messages": {
+    "query": "SELECT operational_message_id, shipment_id, appointment_id, channel, recipient_address, delivery_status, message_body\n        FROM operational_messages\n        WHERE delivery_status != 'DELIVERED';",
+    "matches": [
+      {
+        "operational_message_id": "OM001",
+        "shipment_id": "SHP1014",
+        "appointment_id": "APT1014A",
+        "channel": "EMAIL",
+        "recipient_address": "neha.bansal@setuhaul.example",
+        "delivery_status": "SENT",
+        "message_body": "Driver ETA is 11:25. Requesting confirmation for the proposed D1 11:00 slot or the next feasible standard dock."
+      },
+      {
+        "operational_message_id": "OM002",
+        "shipment_id": "SHP1013",
+        "appointment_id": "APT1013A",
+        "channel": "EMAIL",
+        "recipient_address": "neha.bansal@setuhaul.example",
+        "delivery_status": "QUEUED",
+        "message_body": "Please confirm whether the pending D2 11:00 slot can be accepted. Driver ETA is currently low-confidence."
+      },
+      {
+        "operational_message_id": "OM004",
+        "shipment_id": "SHP1015",
+        "appointment_id": "APT1015A",
+        "channel": "EMAIL",
+        "recipient_address": "night.shift@setuhaul.example",
+        "delivery_status": "FAILED",
+        "message_body": "Driver ETA moved to 18:30 while D5 is under maintenance. Manual decision required."
+      }
+    ]
+  },
+  "12. Unload Overrun In Yard / Dock (SHP1002 Overrun)": {
+    "query": "SELECT c.checkin_id, c.shipment_id, c.actual_dock_id, d.dock_code, c.dock_in_ts, c.unload_start_ts,\n               s.expected_unload_min, c.arrival_state, c.notes\n        FROM facility_checkins c\n        JOIN shipments s ON c.shipment_id = s.shipment_id\n        JOIN docks d ON c.actual_dock_id = d.dock_id\n        WHERE c.notes LIKE '%longer%' OR c.arrival_state = 'LATE';",
+    "matches": [
+      {
+        "checkin_id": "CHK1002",
+        "shipment_id": "SHP1002",
+        "actual_dock_id": "DOCK-JAI-D2",
+        "dock_code": "D2",
+        "dock_in_ts": "2026-08-04T08:05:00+05:30",
+        "unload_start_ts": "2026-08-04T08:08:00+05:30",
+        "expected_unload_min": 70,
+        "arrival_state": "ON_TIME",
+        "notes": "Unload running longer than planned."
+      }
+    ]
+  },
+  "13. No-Show Violations (Grace period passed without gate check-in)": {
+    "query": "SELECT a.appointment_id, a.shipment_id, a.appointment_status, sl.slot_start_ts, sl.slot_end_ts,\n               r.rule_value as grace_period_minutes\n        FROM appointments a\n        JOIN appointment_slots sl ON a.slot_id = sl.slot_id\n        JOIN shipments s ON a.shipment_id = s.shipment_id\n        JOIN facility_rules r ON s.destination_facility_id = r.facility_id AND r.rule_type = 'NO_SHOW_GRACE_MIN'\n        LEFT JOIN facility_checkins c ON a.shipment_id = c.shipment_id\n        WHERE a.is_current = 1 \n          AND a.appointment_status = 'CONFIRMED'\n          AND c.checkin_id IS NULL\n          AND '2026-08-04T12:00:00+05:30' > datetime(sl.slot_start_ts, '+' || r.rule_value || ' minutes');",
+    "matches": [
+      {
+        "appointment_id": "APT1006",
+        "shipment_id": "SHP1006",
+        "appointment_status": "CONFIRMED",
+        "slot_start_ts": "2026-08-04T10:00:00+05:30",
+        "slot_end_ts": "2026-08-04T11:00:00+05:30",
+        "grace_period_minutes": "30"
+      },
+      {
+        "appointment_id": "APT1007",
+        "shipment_id": "SHP1007",
+        "appointment_status": "CONFIRMED",
+        "slot_start_ts": "2026-08-04T10:00:00+05:30",
+        "slot_end_ts": "2026-08-04T11:00:00+05:30",
+        "grace_period_minutes": "30"
+      },
+      {
+        "appointment_id": "APT1009",
+        "shipment_id": "SHP1009",
+        "appointment_status": "CONFIRMED",
+        "slot_start_ts": "2026-08-04T11:00:00+05:30",
+        "slot_end_ts": "2026-08-04T12:00:00+05:30",
+        "grace_period_minutes": "30"
+      },
+      {
+        "appointment_id": "APT1010",
+        "shipment_id": "SHP1010",
+        "appointment_status": "CONFIRMED",
+        "slot_start_ts": "2026-08-04T11:00:00+05:30",
+        "slot_end_ts": "2026-08-04T12:00:00+05:30",
+        "grace_period_minutes": "30"
+      },
+      {
+        "appointment_id": "APT1011",
+        "shipment_id": "SHP1011",
+        "appointment_status": "CONFIRMED",
+        "slot_start_ts": "2026-08-04T11:00:00+05:30",
+        "slot_end_ts": "2026-08-04T12:30:00+05:30",
+        "grace_period_minutes": "30"
+      },
+      {
+        "appointment_id": "APT1015A",
+        "shipment_id": "SHP1015",
+        "appointment_status": "CONFIRMED",
+        "slot_start_ts": "2026-08-04T17:00:00+05:30",
+        "slot_end_ts": "2026-08-04T18:00:00+05:30",
+        "grace_period_minutes": "30"
+      },
+      {
+        "appointment_id": "APT1017",
+        "shipment_id": "SHP1017",
+        "appointment_status": "CONFIRMED",
+        "slot_start_ts": "2026-08-04T12:00:00+05:30",
+        "slot_end_ts": "2026-08-04T13:00:00+05:30",
+        "grace_period_minutes": "30"
+      },
+      {
+        "appointment_id": "APT1020",
+        "shipment_id": "SHP1020",
+        "appointment_status": "CONFIRMED",
+        "slot_start_ts": "2026-08-04T18:00:00+05:30",
+        "slot_end_ts": "2026-08-04T19:00:00+05:30",
+        "grace_period_minutes": "30"
+      }
+    ]
+  },
+  "14. Multi-Facility Dataset Isolation": {
+    "query": "SELECT f.facility_id, f.facility_name, f.city, COUNT(DISTINCT d.dock_id) as dock_count,\n               COUNT(DISTINCT s.shipment_id) as shipment_count\n        FROM facilities f\n        LEFT JOIN docks d ON f.facility_id = d.facility_id\n        LEFT JOIN shipments s ON f.facility_id = s.destination_facility_id\n        GROUP BY f.facility_id;",
+    "matches": [
+      {
+        "facility_id": "FAC-GGN-01",
+        "facility_name": "SetuHaul Gurugram Cross-Dock",
+        "city": "Gurugram",
+        "dock_count": 3,
+        "shipment_count": 1
+      },
+      {
+        "facility_id": "FAC-JAI-01",
+        "facility_name": "SetuHaul Jaipur Distribution Centre",
+        "city": "Jaipur",
+        "dock_count": 6,
+        "shipment_count": 20
+      }
+    ]
+  }
+}

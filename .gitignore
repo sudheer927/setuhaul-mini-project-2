@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+brief_extracted.txt
+brief_fitz.txt
+extracted_imgs/

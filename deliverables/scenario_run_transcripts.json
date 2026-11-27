@@ -1,0 +1,114 @@
+[
+  {
+    "scenario": "Scenario 1: Clarification",
+    "thread_id": "THR-SCENARIO-01",
+    "driver_id": "DRV013",
+    "user_message": "Hi, I am stuck in heavy traffic after Shahpura. Reaching late today.",
+    "agent_reply": "Hello Kailash Gurjar. We have noted your delay for shipment SHP1013. To assign a replacement dock slot, approximately what time do you expect to arrive at the facility?"
+  },
+  {
+    "scenario": "Scenario 1: Clarification",
+    "thread_id": "THR-SCENARIO-01",
+    "driver_id": "DRV013",
+    "user_message": "I expect to reach around 11:20 AM.",
+    "agent_reply": "Thank you, Kailash Gurjar. Based on your estimated arrival at 11:20, here are the compatible STANDARD dock options available:\n  Option 1: Dock D4 (STANDARD), Time: 12:00 - 13:00\n  Option 2: Dock D1 (STANDARD), Time: 13:00 - 14:00\n  Option 3: Dock D2 (STANDARD), Time: 13:00 - 14:00\n  Option 4: Dock D3 (STANDARD), Time: 13:00 - 14:00\nPlease reply with Option 1, Option 2, etc., to reserve your slot."
+  },
+  {
+    "scenario": "Scenario 1: Clarification",
+    "thread_id": "THR-SCENARIO-01",
+    "driver_id": "DRV013",
+    "user_message": "Please book Option 1 for me.",
+    "agent_reply": "Your new appointment is CONFIRMED for Dock D4 (STANDARD) from 12:00 - 13:00. Appointment ID: APT-1127164654942679-1013. Please show this confirmation at the gate on arrival."
+  },
+  {
+    "scenario": "Scenario 2: Comparison",
+    "thread_id": "THR-SCENARIO-02",
+    "driver_id": "DRV012",
+    "user_message": "Can I check what slots are available if I arrive after 13:00?",
+    "agent_reply": "Thank you, Arjun Das. Based on your estimated arrival at 13:00, here are the compatible STANDARD dock options available:\n  Option 1: Dock D4 (STANDARD), Time: 14:00 - 15:00\n  Option 2: Dock D1 (STANDARD), Time: 15:00 - 16:00\n  Option 3: Dock D2 (STANDARD), Time: 15:00 - 16:00\n  Option 4: Dock D3 (STANDARD), Time: 15:00 - 16:00\nPlease reply with Option 1, Option 2, etc., to reserve your slot."
+  },
+  {
+    "scenario": "Scenario 2: Comparison",
+    "thread_id": "THR-SCENARIO-02",
+    "driver_id": "DRV012",
+    "user_message": "Option 1 looks good, please confirm.",
+    "agent_reply": "Your new appointment is CONFIRMED for Dock D4 (STANDARD) from 14:00 - 15:00. Appointment ID: APT-1127164654961551-1012. Please show this confirmation at the gate on arrival."
+  },
+  {
+    "scenario": "Scenario 3: Slot Competition",
+    "thread_id": "THR-SCENARIO-03A",
+    "driver_id": "DRV006",
+    "user_message": "Traffic near Shahpura for ORD-260804-006. Reaching around 15:00.",
+    "agent_reply": "Thank you, Manoj Sharma. Based on your estimated arrival at 15:00, here are the compatible STANDARD dock options available:\n  Option 1: Dock D4 (STANDARD), Time: 16:00 - 17:00\n  Option 2: Dock D1 (STANDARD), Time: 17:00 - 18:00\n  Option 3: Dock D2 (STANDARD), Time: 17:00 - 18:00\n  Option 4: Dock D3 (STANDARD), Time: 17:00 - 18:00\nPlease reply with Option 1, Option 2, etc., to reserve your slot."
+  },
+  {
+    "scenario": "Scenario 3: Slot Competition",
+    "thread_id": "THR-SCENARIO-03B",
+    "driver_id": "DRV007",
+    "user_message": "Delayed on ORD-260804-007. Reaching around 15:00.",
+    "agent_reply": "Thank you, Nitin Patil. Based on your estimated arrival at 15:00, here are the compatible STANDARD dock options available:\n  Option 1: Dock D1 (STANDARD), Time: 17:00 - 18:00\n  Option 2: Dock D2 (STANDARD), Time: 17:00 - 18:00\n  Option 3: Dock D3 (STANDARD), Time: 17:00 - 18:00\n  Option 4: Dock D4 (STANDARD), Time: 17:00 - 18:00\nPlease reply with Option 1, Option 2, etc., to reserve your slot."
+  },
+  {
+    "scenario": "Scenario 3: Slot Competition",
+    "thread_id": "THR-SCENARIO-03A",
+    "driver_id": "DRV006",
+    "user_message": "Book Option 1",
+    "agent_reply": "Your new appointment is CONFIRMED for Dock D4 (STANDARD) from 16:00 - 17:00. Appointment ID: APT-1127164655002341-1006. Please show this confirmation at the gate on arrival."
+  },
+  {
+    "scenario": "Scenario 3: Slot Competition",
+    "thread_id": "THR-SCENARIO-03B",
+    "driver_id": "DRV007",
+    "user_message": "Book Option 1",
+    "agent_reply": "Slot 16:00 - 17:00 on Dock D4 was just claimed by another vehicle. Here are the currently available alternatives:\n  Option 1: Dock D1 (STANDARD), Time: 16:00 - 17:00\n  Option 2: Dock D1 (STANDARD), Time: 17:00 - 18:00\n  Option 3: Dock D2 (STANDARD), Time: 17:00 - 18:00\n  Option 4: Dock D3 (STANDARD), Time: 17:00 - 18:00\nWhich option works for you?"
+  },
+  {
+    "scenario": "Scenario 3: Slot Competition",
+    "thread_id": "THR-SCENARIO-03B",
+    "driver_id": "DRV007",
+    "user_message": "Book Option 1",
+    "agent_reply": "Your new appointment is CONFIRMED for Dock D1 (STANDARD) from 16:00 - 17:00. Appointment ID: APT-1127164655022514-1007. Please show this confirmation at the gate on arrival."
+  },
+  {
+    "scenario": "Scenario 4: Safe Escalation",
+    "thread_id": "THR-SCENARIO-04",
+    "driver_id": "DRV015",
+    "user_message": "Reefer truck delayed. Reaching at 18:30 today.",
+    "agent_reply": "We reviewed all dock doors at Jaipur Distribution Centre. Because of required REEFER dock constraints and maintenance schedules, no automated slots are available after your ETA of 18:30. I have escalated your case (Escalation ID: EXC-1127164655038534) to Jaipur Shift Operations. Please proceed to the facility and park in the holding yard until a coordinator contacts you."
+  },
+  {
+    "scenario": "Scenario 5: Disambiguation",
+    "thread_id": "THR-SCENARIO-05",
+    "driver_id": "DRV004",
+    "user_message": "I am running late by 45 minutes.",
+    "agent_reply": "Hello Sandeep Meena. You have 2 shipments assigned today: ORD-260804-004 (Machine parts), ORD-260804-020 (Machine parts). Which one are you referring to?"
+  },
+  {
+    "scenario": "Scenario 5: Disambiguation",
+    "thread_id": "THR-SCENARIO-05",
+    "driver_id": "DRV004",
+    "user_message": "I am carrying ORD-260804-004",
+    "agent_reply": "Hello Sandeep Meena. We have noted your delay for shipment SHP1004. To assign a replacement dock slot, approximately what time do you expect to arrive at the facility?"
+  },
+  {
+    "scenario": "Scenario 5: Disambiguation",
+    "thread_id": "THR-SCENARIO-05",
+    "driver_id": "DRV004",
+    "user_message": "Reaching around 15:00",
+    "agent_reply": "Thank you, Sandeep Meena. Based on your estimated arrival at 15:00, here are the compatible STANDARD dock options available:\n  Option 1: Dock D2 (STANDARD), Time: 16:00 - 17:00\n  Option 2: Dock D2 (STANDARD), Time: 17:00 - 18:00\n  Option 3: Dock D3 (STANDARD), Time: 17:00 - 18:00\n  Option 4: Dock D4 (STANDARD), Time: 17:00 - 18:00\nPlease reply with Option 1, Option 2, etc., to reserve your slot."
+  },
+  {
+    "scenario": "Scenario 5: Disambiguation",
+    "thread_id": "THR-SCENARIO-05",
+    "driver_id": "DRV004",
+    "user_message": "Please book Option 1",
+    "agent_reply": "Your new appointment is CONFIRMED for Dock D2 (STANDARD) from 16:00 - 17:00. Appointment ID: APT-1127164655058104-1004. Please show this confirmation at the gate on arrival."
+  },
+  {
+    "scenario": "Scenario 6: Cancelled Shipment",
+    "thread_id": "THR-SCENARIO-06",
+    "driver_id": "DRV008",
+    "user_message": "Hello, is my 4 PM slot still confirmed for ORD-260804-019?",
+    "agent_reply": "Notice for Order ORD-260804-019: This shipment has been CANCELLED by the customer. Please do not proceed to the warehouse. Contact your fleet supervisor immediately."
+  }
+]

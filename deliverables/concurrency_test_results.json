@@ -1,0 +1,99 @@
+{
+  "timestamp": "2026-11-27 16:46:54",
+  "target_slot": "SLOT-JAI-035",
+  "dock_code": "D3",
+  "slot_time": "14:00 - 15:00",
+  "num_workers": 10,
+  "successful_bookings": 1,
+  "rejected_bookings": 9,
+  "winner": {
+    "worker_id": 1,
+    "shipment_id": "SHP-TEST-01",
+    "status": "BOOKING_CONFIRMED",
+    "message": "Appointment APT-1127164654428779-T-01 successfully confirmed for slot SLOT-JAI-035.",
+    "appointment_id": "APT-1127164654428779-T-01",
+    "latency_ms": 18.9
+  },
+  "detailed_results": [
+    {
+      "worker_id": 1,
+      "shipment_id": "SHP-TEST-01",
+      "status": "BOOKING_CONFIRMED",
+      "message": "Appointment APT-1127164654428779-T-01 successfully confirmed for slot SLOT-JAI-035.",
+      "appointment_id": "APT-1127164654428779-T-01",
+      "latency_ms": 18.9
+    },
+    {
+      "worker_id": 5,
+      "shipment_id": "SHP-TEST-05",
+      "status": "SLOT_ALREADY_BOOKED",
+      "message": "Slot SLOT-JAI-035 is already confirmed for shipment SHP-TEST-01.",
+      "appointment_id": null,
+      "latency_ms": 35.29
+    },
+    {
+      "worker_id": 9,
+      "shipment_id": "SHP-TEST-09",
+      "status": "SLOT_ALREADY_BOOKED",
+      "message": "Slot SLOT-JAI-035 is already confirmed for shipment SHP-TEST-01.",
+      "appointment_id": null,
+      "latency_ms": 37.56
+    },
+    {
+      "worker_id": 10,
+      "shipment_id": "SHP-TEST-10",
+      "status": "SLOT_ALREADY_BOOKED",
+      "message": "Slot SLOT-JAI-035 is already confirmed for shipment SHP-TEST-01.",
+      "appointment_id": null,
+      "latency_ms": 52.14
+    },
+    {
+      "worker_id": 3,
+      "shipment_id": "SHP-TEST-03",
+      "status": "SLOT_ALREADY_BOOKED",
+      "message": "Slot SLOT-JAI-035 is already confirmed for shipment SHP-TEST-01.",
+      "appointment_id": null,
+      "latency_ms": 68.53
+    },
+    {
+      "worker_id": 6,
+      "shipment_id": "SHP-TEST-06",
+      "status": "SLOT_ALREADY_BOOKED",
+      "message": "Slot SLOT-JAI-035 is already confirmed for shipment SHP-TEST-01.",
+      "appointment_id": null,
+      "latency_ms": 86.21
+    },
+    {
+      "worker_id": 4,
+      "shipment_id": "SHP-TEST-04",
+      "status": "SLOT_ALREADY_BOOKED",
+      "message": "Slot SLOT-JAI-035 is already confirmed for shipment SHP-TEST-01.",
+      "appointment_id": null,
+      "latency_ms": 119.97
+    },
+    {
+      "worker_id": 7,
+      "shipment_id": "SHP-TEST-07",
+      "status": "SLOT_ALREADY_BOOKED",
+      "message": "Slot SLOT-JAI-035 is already confirmed for shipment SHP-TEST-01.",
+      "appointment_id": null,
+      "latency_ms": 151.82
+    },
+    {
+      "worker_id": 2,
+      "shipment_id": "SHP-TEST-02",
+      "status": "SLOT_ALREADY_BOOKED",
+      "message": "Slot SLOT-JAI-035 is already confirmed for shipment SHP-TEST-01.",
+      "appointment_id": null,
+      "latency_ms": 185.0
+    },
+    {
+      "worker_id": 8,
+      "shipment_id": "SHP-TEST-08",
+      "status": "SLOT_ALREADY_BOOKED",
+      "message": "Slot SLOT-JAI-035 is already confirmed for shipment SHP-TEST-01.",
+      "appointment_id": null,
+      "latency_ms": 220.04
+    }
+  ]
+}
