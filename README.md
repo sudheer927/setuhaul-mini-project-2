@@ -27,3 +27,24 @@ The [data/](data/) folder holds one SQLite snapshot of SetuHaul's operations on 
 | [setuhaul_er_diagram_core.png](data/setuhaul_er_diagram_core.png) | The core entity model. |
 
 Treat the data as evidence, not as truth. Your first deliverable asks you to find its gaps and conflicts and prove each one with a query.
+
+---
+
+## Working Prototype & Deliverables
+
+- **Live Deployed Portal:** https://setuhaul-mini-project-2.onrender.com
+- **Presentation Slides:** https://setuhaul-mini-project-2.onrender.com/slides
+- **Deliverables Index:** [deliverables/README.md](deliverables/README.md)
+
+### Stack & Library Versions
+- **Python:** `3.10+` (standard library: `sqlite3`, `threading`, `datetime`, `re`, `json`)
+- **Database:** `SQLite 3` (`setuhaul_freight_operations.db` with `BEGIN IMMEDIATE` transactions & partial unique indexes)
+- **Web Framework:** `fastapi >= 0.115.0`
+- **ASGI Server:** `uvicorn >= 0.32.0`
+
+### How to Run (One Command)
+```bash
+pip install -r requirements.txt && uvicorn app:app --host 0.0.0.0 --port 8000
+```
+Then open `http://localhost:8000` (or run the verification scripts: `python audit_database.py`, `python run_scenarios.py`, `python test_concurrency_integrity.py`).
+
